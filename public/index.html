@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="把飞书文档变成可订阅、可朗读、可自动接收更新的阅读台。">
+  <title>飞书听读 · 文档订阅与朗读</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="飞书听读首页">
+      <span class="signal-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <span><strong>飞书听读</strong><small>FEISHU / RSS / VOICE</small></span>
+    </a>
+    <div class="topbar-status" id="serviceStatus"><span class="status-dot"></span>正在连接服务</div>
+    <div class="topbar-actions">
+      <button class="button button-quiet" id="settingsButton" type="button">设置</button>
+      <button class="button button-primary" id="syncAllButton" type="button">立即检查更新</button>
+    </div>
+  </header>
+
+  <main class="app-grid">
+    <aside class="library" aria-label="文档订阅库">
+      <section class="subscribe-panel">
+        <p class="eyebrow">NEW SUBSCRIPTION</p>
+        <h2>把文档放进听读列表</h2>
+        <form id="subscribeForm">
+          <label class="field-label" for="documentUrl">飞书文档或知识库链接</label>
+          <div class="subscribe-row">
+            <input id="documentUrl" name="url" type="url" required placeholder="https://…feishu.cn/docx/…" autocomplete="off">
+            <button class="button button-primary" id="subscribeButton" type="submit">添加</button>
+          </div>
+        </form>
+        <p class="field-help">支持新版文档 <code>/docx/</code> 与知识库 <code>/wiki/</code>，添加后立即读取正文。</p>
+      </section>
+
+      <section class="library-heading">
+        <div>
+          <p class="eyebrow">YOUR LIBRARY</p>
+          <h2>订阅列表 <span id="documentCount">0</span></h2>
+        </div>
+        <button class="text-button" id="copyAllRssButton" type="button">复制总 RSS</button>
+      </section>
+      <div class="search-wrap">
+        <label class="sr-only" for="documentSearch">搜索已订阅文档</label>
+        <input id="documentSearch" type="search" placeholder="搜索标题或正文摘要">
+      </div>
+      <div class="list-status" id="listStatus">每 5 分钟自动检查</div>
+      <div class="document-list" id="documentList"></div>
+      <div class="empty-library" id="emptyLibrary" hidden>
+        <span class="empty-line" aria-hidden="true"></span>
+        <h3>阅读台还是空的</h3>
+        <p>粘贴一篇飞书文档链接，系统会生成 RSS，并在正文变化时提醒你。</p>
+      </div>
+    </aside>
+
+    <section class="workspace" id="workspace" aria-label="阅读工作区">
+      <div class="welcome" id="welcomePanel">
+        <div class="welcome-copy">
+          <p class="eyebrow">FROM DOCUMENT TO AUDIO</p>
+          <h2>让文档更新，<br>主动来到你身边。</h2>
+          <p>一个订阅入口，连接 RSS 阅读器、浏览器通知和逐段语音朗读。正文保存在本机，朗读由当前浏览器完成。</p>
+        </div>
+        <ol class="setup-steps">
+          <li><span>01</span><div><strong>连接飞书应用</strong><p>在 <code>.env</code> 填入自建应用凭证，并为应用开通文档阅读权限。</p></div></li>
+          <li><span>02</span><div><strong>添加文档链接</strong><p>知识库链接会自动解析；正文和版本快照保存在本地 SQLite。</p></div></li>
+          <li><span>03</span><div><strong>选择接收方式</strong><p>复制 RSS 到阅读器，或配置飞书群机器人、通用 Webhook。</p></div></li>
+        </ol>
+        <button class="button button-secondary" id="welcomeSettingsButton" type="button">查看连接与推送设置</button>
+      </div>
+
+      <article class="reader" id="readerPanel" hidden>
+        <header class="reader-header">
+          <div class="reader-kicker"><span id="readerState">当前版本</span><span class="divider"></span><span id="readerRevision">REV —</span></div>
+          <h1 id="readerTitle"></h1>
+          <div class="reader-meta">
+            <span id="readerUpdated"></span>
+            <a id="sourceLink" href="#" target="_blank" rel="noopener noreferrer">打开飞书原文</a>
+            <button class="text-button" id="copyDocumentRssButton" type="button">复制本篇 RSS</button>
+          </div>
+          <div class="reader-tools">
+            <label>历史版本<select id="versionSelect" aria-label="选择历史版本"></select></label>
+            <label class="check-label"><input id="activeToggle" type="checkbox">自动检查</label>
+            <button class="button button-quiet" id="refreshButton" type="button">检查本篇</button>
+            <button class="button button-danger" id="deleteButton" type="button">移除订阅</button>
+          </div>
+          <p class="inline-error" id="readerError" hidden></p>
+        </header>
+
+        <div class="reader-layout">
+          <aside class="reading-rail" aria-hidden="true">
+            <span>START</span><i></i><small id="railProgress">00 / 00</small>
+          </aside>
+          <div class="reader-body" id="readerBody"></div>
+        </div>
+
+        <section class="player" aria-label="语音朗读控制台">
+          <div class="player-main">
+            <button class="play-button" id="playButton" type="button"><span class="play-icon" aria-hidden="true"></span><span id="playLabel">开始朗读</span></button>
+            <button class="button button-quiet" id="stopButton" type="button" disabled>停止</button>
+            <div class="playback-status">
+              <strong id="playbackTitle">准备就绪</strong>
+              <span id="playbackProgress">选择声音与语速，然后开始</span>
+            </div>
+            <div class="voice-bars" id="voiceBars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+          </div>
+          <div class="player-options">
+            <label>声音<select id="voiceSelect"><option value="">系统默认</option></select></label>
+            <label>语速<select id="rateSelect"><option value="0.75">0.75×</option><option value="1" selected>1.0×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2.0×</option></select></label>
+            <label class="check-label"><input id="autoScrollToggle" type="checkbox" checked>跟随滚动</label>
+            <label class="check-label"><input id="autoNextToggle" type="checkbox">连续播放下一篇</label>
+            <label class="check-label"><input id="autoReadUpdatesToggle" type="checkbox">更新后自动朗读</label>
+          </div>
+        </section>
+      </article>
+    </section>
+  </main>
+
+  <dialog class="settings-dialog" id="settingsDialog">
+    <form method="dialog" class="dialog-heading"><div><p class="eyebrow">PREFERENCES</p><h2>连接与推送</h2></div><button class="dialog-close" aria-label="关闭设置">关闭</button></form>
+    <div class="settings-body">
+      <section class="setting-section">
+        <h3>自动检查</h3>
+        <p>服务运行期间按固定间隔读取文档。正文或标题变化时，生成新版本并推送。</p>
+        <div class="inline-form"><label for="pollMinutes">间隔（分钟）</label><input id="pollMinutes" type="number" min="1" max="1440" required><button class="button button-secondary" id="saveSettingsButton" type="button">保存间隔</button></div>
+        <p class="field-help" id="nextRunText"></p>
+      </section>
+      <section class="setting-section">
+        <h3>浏览器通知</h3>
+        <p>页面打开时，通过实时事件接收更新；允许通知后，切换到其他标签页也能看到提醒。</p>
+        <button class="button button-secondary" id="notificationButton" type="button">允许浏览器通知</button>
+      </section>
+      <section class="setting-section">
+        <h3>外部自动推送</h3>
+        <div class="channel-row"><div><strong>飞书群自定义机器人</strong><small id="feishuPushStatus">未配置</small></div><button class="button button-quiet push-test" data-channel="feishuBot" type="button">发送测试</button></div>
+        <div class="channel-row"><div><strong>通用 JSON Webhook</strong><small id="webhookPushStatus">未配置</small></div><button class="button button-quiet push-test" data-channel="genericWebhook" type="button">发送测试</button></div>
+        <p class="field-help">在 <code>.env</code> 配置 Webhook 地址后重启服务。机器人签名密钥使用 <code>FEISHU_BOT_SECRET</code>。</p>
+      </section>
+      <section class="setting-section">
+        <h3>RSS 订阅</h3>
+        <label class="field-label" for="allRssUrl">全部文档</label>
+        <div class="copy-row"><input id="allRssUrl" readonly><button class="button button-secondary" id="settingsCopyRssButton" type="button">复制地址</button></div>
+        <p class="field-help">每次内容更新使用新的 GUID，兼容 RSS 阅读器的未读提醒。若设置 FEED_TOKEN，地址会自动携带访问密钥。</p>
+      </section>
+      <details class="setup-details">
+        <summary>飞书应用配置步骤</summary>
+        <ol>
+          <li>在飞书开放平台创建企业自建应用，获取 App ID 与 App Secret。</li>
+          <li>开通“查看新版文档” <code>docx:document:readonly</code>；使用知识库时再开通 <code>wiki:node:read</code>，然后发布应用版本。</li>
+          <li>普通文档通过“更多 → 添加文档应用”授权；知识库需把应用添加为知识空间成员，并确保节点可读。</li>
+          <li>复制 <code>.env.example</code> 为 <code>.env</code>，填写凭证并执行 <code>npm start</code>。</li>
+        </ol>
+      </details>
+      <p class="security-note">默认只监听 127.0.0.1。若部署到公网，请设置 FEED_TOKEN，并在反向代理中增加登录认证与 HTTPS，避免文档正文被未授权访问。</p>
+    </div>
+  </dialog>
+
+  <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>
