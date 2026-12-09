@@ -27,9 +27,9 @@ export function parseDocumentUrl(input) {
   if (!(host === 'feishu.cn' || host.endsWith('.feishu.cn') || host === 'larksuite.com' || host.endsWith('.larksuite.com'))) {
     throw new FeishuError('仅支持飞书或 Lark 文档链接');
   }
-  const match = url.pathname.match(/\/(docx|wiki)\/([^/]+)/i);
+  const match = url.pathname.match(/\/(docx|wiki|sheets|base)\/([^/]+)/i);
   if (!match || !TOKEN_PATTERN.test(match[2])) {
-    throw new FeishuError('目前支持新版文档 /docx/ 和知识库 /wiki/ 链接');
+    throw new FeishuError('目前支持新版文档 /docx/、知识库 /wiki/、电子表格 /sheets/ 和多维表格 /base/ 链接');
   }
   return {
     sourceUrl: `${url.origin}${url.pathname}`,
@@ -141,7 +141,7 @@ export class FeishuClient {
     return token;
   }
 
-  async apiRequest(path, { query = {}, retryAuth = true } = {}) {
+  async apiRequest(path, { query = {}, retryAuth = true, method = 'GET', body } = {}) {
     let lastError;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
@@ -151,7 +151,9 @@ export class FeishuClient {
           if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
         }
         const response = await this.fetch(url, {
-          headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+          method,
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json; charset=utf-8' } : {}) },
+          body: body ? JSON.stringify(body) : undefined,
           signal: AbortSignal.timeout(this.timeoutMs),
         });
         const payload = await response.json();
@@ -251,7 +253,83 @@ export class FeishuClient {
     throw lastError || new FeishuError('图片下载失败');
   }
 
+  async fetchSheetDocument(source) {
+    const spreadsheetToken = source.sourceToken;
+    const sheetsData = await this.apiRequest(`/open-apis/sheets/v3/spreadsheets/${encodeURIComponent(spreadsheetToken)}/sheets/query`);
+    const sheets = sheetsData?.sheets || [];
+    if (!sheets.length) throw new FeishuError('电子表格中没有工作表');
+    const lines = ['# 电子表格'];
+    for (const sheet of sheets.slice(0, 20)) {
+      lines.push(`\n## ${sheet.title}`);
+      try {
+        const valuesData = await this.apiRequest(
+          `/open-apis/sheets/v2/spreadsheets/${encodeURIComponent(spreadsheetToken)}/values/${encodeURIComponent(sheet.sheet_id)}`,
+          { query: { valueRenderOption: 'FormattedValue' } },
+        );
+        const rows = valuesData?.valueRange?.values || [];
+        for (const row of rows.slice(0, 200)) {
+          const cells = row.map((cell) => String(cell ?? '').trim()).filter(Boolean);
+          if (cells.length) lines.push(cells.join('\t'));
+        }
+      } catch (error) {
+        lines.push(`（工作表 ${sheet.title} 读取失败：${error.message}）`);
+      }
+    }
+    return {
+      documentId: spreadsheetToken,
+      title: '电子表格',
+      revisionId: 0,
+      content: lines.join('\n').trim(),
+      sourceEditedAt: null,
+    };
+  }
+
+  async fetchBitableDocument(source) {
+    const appToken = source.sourceToken;
+    const tablesData = await this.apiRequest(`/open-apis/bitable/v1/apps/${encodeURIComponent(appToken)}/tables`);
+    const tables = tablesData?.items || [];
+    if (!tables.length) throw new FeishuError('多维表格中没有数据表');
+    const lines = ['# 多维表格'];
+    for (const table of tables.slice(0, 10)) {
+      lines.push(`\n## ${table.name}`);
+      try {
+        const recordsData = await this.apiRequest(
+          `/open-apis/bitable/v1/apps/${encodeURIComponent(appToken)}/tables/${encodeURIComponent(table.table_id)}/records`,
+          { query: { page_size: 100 } },
+        );
+        const records = recordsData?.items || [];
+        const fields = records[0]?.fields ? Object.keys(records[0].fields) : [];
+        if (fields.length) lines.push(fields.join('\t'));
+        for (const record of records) {
+          const cells = fields.map((field) => {
+            const value = record.fields?.[field];
+            if (value == null) return '';
+            if (Array.isArray(value)) return value.map((item) => typeof item === 'object' ? (item.text || item.name || '') : String(item)).join(' ');
+            if (typeof value === 'object') return value.text || value.name || '';
+            return String(value);
+          }).filter(Boolean);
+          if (cells.length) lines.push(cells.join('\t'));
+        }
+      } catch (error) {
+        lines.push(`（数据表 ${table.name} 读取失败：${error.message}）`);
+      }
+    }
+    return {
+      documentId: appToken,
+      title: '多维表格',
+      revisionId: 0,
+      content: lines.join('\n').trim(),
+      sourceEditedAt: null,
+    };
+  }
+
   async fetchDocument(source, { includeImages = false, maxImages = 6 } = {}) {
+    if (source.sourceKind === 'sheets') {
+      return this.fetchSheetDocument(source);
+    }
+    if (source.sourceKind === 'bitable') {
+      return this.fetchBitableDocument(source);
+    }
     let documentId = source.sourceToken;
     let wikiNode = null;
     if (source.sourceKind === 'wiki') {

@@ -166,6 +166,13 @@ async function loadStatus() {
     byId('feishuPushStatus').textContent = state.status.pushChannels.feishuBot ? '已配置，可接收更新' : '未配置 Webhook';
     byId('webhookPushStatus').textContent = state.status.pushChannels.genericWebhook ? '已配置，可接收更新' : '未配置 Webhook';
     byId('aiFeatureStatus').textContent = `AI 摘要：${state.status.aiSummaryConfigured ? '已配置模型' : '未配置，使用本地提炼'}；图片理解：${state.status.visionConfigured ? '已配置模型' : '未配置，仅使用已有图注'}；正文清洗：${state.status.contentFilterEnabled ? '已开启' : '已关闭'}；${hosted ? 'Edge TTS 在线语音' : '服务端语音'}：${state.status.ttsConfigured ? '已启用' : '未启用'}。`;
+    if (state.status.aiSummaryConfigured && state.status.repositoryUrl) {
+      const aiConfigLink = byId('aiConfigLink');
+      if (aiConfigLink) {
+        aiConfigLink.href = `${state.status.repositoryUrl}/settings/secrets/actions`;
+        aiConfigLink.hidden = false;
+      }
+    }
     if (state.status.workflowUrl) byId('workflowLink').href = state.status.workflowUrl;
     populateVoices();
     window.document.querySelectorAll('.push-test').forEach((button) => {
@@ -666,7 +673,7 @@ function populateVoices() {
     select.value = voices[0].id;
     state.preferences.voice = voices[0].id;
   }
-  select.disabled = hosted;
+  select.disabled = false;
 }
 
 audioElement.addEventListener('timeupdate', updateAudioProgress);

@@ -25,6 +25,15 @@ test('拒绝伪造域名和不支持的文档类型', () => {
   assert.throws(() => parseDocumentUrl('not a url'), /完整、有效/);
 });
 
+test('解析 sheets 和 base 链接', () => {
+  const sheet = parseDocumentUrl(`https://example.feishu.cn/sheets/shtcnAbCdEfGhIjKlMnOpQrStUv`);
+  assert.equal(sheet.sourceKind, 'sheets');
+  assert.equal(sheet.sourceToken, 'shtcnAbCdEfGhIjKlMnOpQrStUv');
+  const base = parseDocumentUrl(`https://example.feishu.cn/base/bascnAbCdEfGhIjKlMnOpQrStUv?table=tbl1`);
+  assert.equal(base.sourceKind, 'base');
+  assert.equal(base.sourceToken, 'bascnAbCdEfGhIjKlMnOpQrStUv');
+});
+
 test('使用新版 OAuth 获取并缓存凭证，读取 docx 元数据与正文', async () => {
   const calls = [];
   const fetchMock = async (url, options = {}) => {

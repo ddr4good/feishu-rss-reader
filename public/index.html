@@ -160,6 +160,7 @@
       <section class="setting-section">
         <h3>正文清洗、AI 与语音</h3>
         <p id="aiFeatureStatus">正在读取模型配置状态</p>
+        <p class="field-help" data-hosted-only hidden>配置远程 AI 摘要：在仓库 Settings → Secrets and variables → Actions 中添加 <code>AI_API_KEY</code>（Secret），<code>AI_BASE_URL</code>、<code>AI_MODEL</code>（Variable）。详见 <a id="aiConfigLink" href="#" hidden>仓库 Secrets 配置页</a>。</p>
         <label class="field-label" for="contentFilterRules" data-local-only>自定义过滤规则</label>
         <textarea id="contentFilterRules" rows="5" placeholder="每行一条。例如：作者署名 或 /^扫码.*$/i" data-local-only></textarea>
         <p class="field-help" data-local-only>默认会移除明确的界面文字、水印和营销推广。自定义规则支持字面包含匹配或 /正则/i；保存后，下次检查会重新处理正文。</p>

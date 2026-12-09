@@ -4,6 +4,27 @@ import { buildAudioSegments, buildChapters } from './audio.js';
 import { buildRss } from './rss.js';
 import { hostedDocument, hostedFeedItems, hostedReading, hostedVersionList } from './hosted-state.js';
 
+const EDGE_TTS_VOICES = [
+  { id: 'zh-CN-XiaoxiaoNeural', name: '晓晓（中文女声）', gender: 'Female', locale: 'zh-CN' },
+  { id: 'zh-CN-XiaoyiNeural', name: '晓伊（中文女声）', gender: 'Female', locale: 'zh-CN' },
+  { id: 'zh-CN-YunjianNeural', name: '云健（中文男声）', gender: 'Male', locale: 'zh-CN' },
+  { id: 'zh-CN-YunxiNeural', name: '云希（中文男声）', gender: 'Male', locale: 'zh-CN' },
+  { id: 'zh-CN-YunxiaNeural', name: '云夏（中文男声）', gender: 'Male', locale: 'zh-CN' },
+  { id: 'zh-CN-YunyangNeural', name: '云扬（中文男声）', gender: 'Male', locale: 'zh-CN' },
+  { id: 'zh-CN-liaoning-XiaobeiNeural', name: '晓北（东北话女声）', gender: 'Female', locale: 'zh-CN-liaoning' },
+  { id: 'zh-CN-shaanxi-XiaoniNeural', name: '晓妮（陕西方言女声）', gender: 'Female', locale: 'zh-CN-shaanxi' },
+  { id: 'zh-TW-HsiaoChenNeural', name: '曉臻（台灣女聲）', gender: 'Female', locale: 'zh-TW' },
+  { id: 'zh-TW-YunJheNeural', name: '雲哲（台灣男聲）', gender: 'Male', locale: 'zh-TW' },
+  { id: 'zh-TW-HsiaoYuNeural', name: '曉渝（台灣女聲）', gender: 'Female', locale: 'zh-TW' },
+  { id: 'zh-HK-HiuGaaiNeural', name: '曉佳（香港女聲）', gender: 'Female', locale: 'zh-HK' },
+  { id: 'zh-HK-HiuMaanNeural', name: '曉曼（香港女聲）', gender: 'Female', locale: 'zh-HK' },
+  { id: 'zh-HK-WanLungNeural', name: '雲龍（香港男聲）', gender: 'Male', locale: 'zh-HK' },
+  { id: 'en-US-JennyNeural', name: 'Jenny (English Female)', gender: 'Female', locale: 'en-US' },
+  { id: 'en-US-GuyNeural', name: 'Guy (English Male)', gender: 'Male', locale: 'en-US' },
+  { id: 'en-US-AriaNeural', name: 'Aria (English Female)', gender: 'Female', locale: 'en-US' },
+  { id: 'en-US-DavisNeural', name: 'Davis (English Male)', gender: 'Male', locale: 'en-US' },
+];
+
 async function writeJson(outputDir, relativePath, payload) {
   await writeText(outputDir, relativePath, JSON.stringify(payload, null, 2));
 }
@@ -149,7 +170,7 @@ export async function buildHostedSite(state, options) {
       enabled: Boolean(options.tts),
       configured: Boolean(options.tts),
       engine: options.tts?.engine || 'edge-tts',
-      voices: [{ id: options.tts?.defaultVoice || 'zh-CN-XiaoxiaoNeural', name: 'Edge 小小（中文女声）' }],
+      voices: EDGE_TTS_VOICES,
       defaultVoice: options.tts?.defaultVoice || 'zh-CN-XiaoxiaoNeural',
       autoGenerate: true,
     },
