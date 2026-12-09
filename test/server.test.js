@@ -99,6 +99,15 @@ test('HTTP 端到端：收录、详情、更新、RSS、SSE、设置与删除', 
   assert.equal(status.feishuConfigured, true);
   assert.match(status.allRssUrl, /key=feed-secret/);
 
+  const invalidSettings = await fetch(`${base}/api/settings`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pollMinutes: 20, contentFilterRules: '/[/' }),
+  });
+  assert.equal(invalidSettings.status, 400);
+  assert.match((await invalidSettings.json()).error, /过滤规则第 1 条无效/);
+  assert.equal((await (await fetch(`${base}/api/status`)).json()).pollMinutes, 10);
+
   const pauseResponse = await fetch(`${base}/api/documents/${id}/active`, {
     method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ active: false }),
   });

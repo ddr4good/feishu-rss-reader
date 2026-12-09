@@ -58,6 +58,37 @@ export const config = {
   feishuBotSecret: process.env.FEISHU_BOT_SECRET || '',
   genericWebhookUrl: process.env.GENERIC_WEBHOOK_URL || '',
   requestTimeoutMs: integer(process.env.REQUEST_TIMEOUT_MS, 15000, 1000, 120000),
+  contentFilter: {
+    enabled: process.env.CONTENT_FILTER_ENABLED === undefined ? true : boolean(process.env.CONTENT_FILTER_ENABLED),
+    customRules: process.env.CONTENT_FILTER_RULES || '',
+  },
+  ai: {
+    baseUrl: (process.env.AI_BASE_URL || 'http://127.0.0.1:11434/v1').replace(/\/+$/, ''),
+    apiKey: process.env.AI_API_KEY || '',
+    model: process.env.AI_MODEL || '',
+    timeoutMs: integer(process.env.AI_TIMEOUT_MS, 60000, 1000, 180000),
+  },
+  vision: {
+    baseUrl: (process.env.VISION_BASE_URL || 'http://127.0.0.1:11434/v1').replace(/\/+$/, ''),
+    apiKey: process.env.VISION_API_KEY || '',
+    model: process.env.VISION_MODEL || '',
+    timeoutMs: integer(process.env.VISION_TIMEOUT_MS, 90000, 1000, 240000),
+    maxImages: integer(process.env.VISION_MAX_IMAGES, 6, 0, 20),
+  },
+  tts: {
+    enabled: process.env.TTS_ENABLED === undefined ? Boolean(process.env.TTS_MODEL_PATH) : boolean(process.env.TTS_ENABLED),
+    autoGenerate: process.env.TTS_AUTO_GENERATE === undefined ? true : boolean(process.env.TTS_AUTO_GENERATE),
+    modelPath: process.env.TTS_MODEL_PATH ? resolve(rootDir, process.env.TTS_MODEL_PATH) : '',
+    tokensPath: process.env.TTS_TOKENS_PATH ? resolve(rootDir, process.env.TTS_TOKENS_PATH) : '',
+    lexiconPath: process.env.TTS_LEXICON_PATH ? resolve(rootDir, process.env.TTS_LEXICON_PATH) : '',
+    ruleFsts: String(process.env.TTS_RULE_FSTS || '').split(',').map((path) => path.trim()).filter(Boolean).map((path) => resolve(rootDir, path)),
+    audioDir: resolve(rootDir, process.env.AUDIO_DIR || 'data/audio'),
+    nativeCwd: rootDir,
+    provider: process.env.TTS_PROVIDER || 'cpu',
+    numThreads: integer(process.env.TTS_NUM_THREADS, 2, 1, 16),
+    maxTextLength: integer(process.env.TTS_MAX_TEXT_LENGTH, 500, 1, 5000),
+    defaultVoice: process.env.TTS_DEFAULT_VOICE || '0',
+  },
 };
 
 export function isFeishuConfigured() {

@@ -2,7 +2,7 @@
   "name": "feishu-rss-reader",
   "version": "1.0.0",
   "private": true,
-  "description": "飞书文档转 RSS，支持更新检测、自动推送与浏览器朗读",
+  "description": "飞书文档转 RSS，支持 GitHub Actions + Pages 托管、Edge TTS 与本地离线语音",
   "type": "module",
   "engines": {
     "node": ">=22.13.0"
@@ -11,7 +11,13 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "test": "node --test test/*.test.js",
-    "check": "node --check src/server.js && node --check public/app.js"
+    "sync:hosted": "node scripts/hosted-sync.mjs",
+    "cookies:upload": "node scripts/feishu-cookie-to-github.mjs",
+    "check": "node --check src/server.js && node --check src/tts.js && node --check src/audio.js && node --check src/hosted-state.js && node --check src/hosted-site.js && node --check src/hosted-sync.js && node --check src/edge-tts.js && node --check src/feishu-cookie.js && node --check scripts/hosted-sync.mjs && node --check scripts/feishu-cookie-to-github.mjs && node --check public/app.js && node --check public/runtime-config.js"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "playwright": "^1.65.2",
+    "sherpa-onnx-node": "2.0.3"
+  }
 }

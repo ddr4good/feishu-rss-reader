@@ -11,6 +11,16 @@
 - 测试只能使用明显的虚构值，不应把真实凭证替换为“示例”后提交。
 - 如果密钥已经进入 Git 历史，仅从最新提交删除并不足够。立即在对应平台吊销并重建密钥，再清理历史。
 
+## GitHub Actions 与 Pages 托管边界
+
+- 公开仓库、Issue、Actions 日志、Git 历史和 Pages 都不适合存放私有正文或受限数据。`state/hosted.json` 是有意公开提交的文本历史，不是加密数据库。
+- Pages 不提供本项目的私有访问控制，`FEED_TOKEN` 只适用于本地 Node.js 服务。处理前应确认文档链接、正文、摘要、音频和 RSS 均允许公开。
+- 托管工作流只接受带指定标签且作者为仓库所有者、成员或协作者的 Issue；该门槛用于降低误触发风险，不能替代维护者对内容公开范围的审查。
+- 飞书 App Secret、AI 密钥和可选 Cookie 只能放在 GitHub Actions Secrets，不得写入前端、Issue、工作流源码或步骤输出。工作流不应为不受信任的 `pull_request` 暴露这些 Secrets。
+- Edge TTS 会接收用于合成的正文或摘要；配置远程 AI 后，对应正文或图片会发送给所选服务商。仅使用已获授权的数据和端点。
+- Cookie 是高权限会话凭证且会过期。仅在官方 OpenAPI 无法满足需求时启用，优先使用权限受限的专用账号；怀疑泄露时立即撤销会话并更新 Secret。
+- Actions Cache 用于复用合成音频，不应当作长期备份。音频、正文和历史版本的保留规模仍需由部署者控制。
+
 ## 报告漏洞
 
 请优先使用仓库的 GitHub Private Vulnerability Reporting；若未开启，请通过维护者的非公开渠道报告。不要在公开 Issue 中附带真实文档正文、账号密码、Cookie、访问令牌或完整 Webhook。

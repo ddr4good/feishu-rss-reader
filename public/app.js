@@ -1,15 +1,23 @@
 const byId = (id) => document.getElementById(id);
 const preferencesKey = 'feishu-rss-reader.preferences.v1';
+const runtime = { hosted: false, baseUrl: './', repositoryUrl: '', ...window.FEISHU_RSS_RUNTIME };
+const hosted = runtime.hosted === true;
 
 const state = {
   documents: [],
   status: null,
   currentId: null,
   currentData: null,
+  documentRequest: 0,
   segments: [],
-  speech: { token: 0, active: false, paused: false, index: 0 },
-  preferences: { rate: 1, voice: '', autoScroll: true, autoNext: false, autoReadUpdates: false },
+  contentSegments: [],
+  summarySegments: [],
+  audio: { token: 0, active: false, paused: false, index: 0, manifest: null, preparing: false },
+  preferences: { rate: 1, voice: '0', readingMode: 'content', autoScroll: true, autoNext: false, autoReadUpdates: false },
 };
+
+const audioElement = new Audio();
+audioElement.preload = 'auto';
 
 try {
   Object.assign(state.preferences, JSON.parse(localStorage.getItem(preferencesKey) || '{}'));
@@ -19,9 +27,42 @@ function savePreferences() {
   localStorage.setItem(preferencesKey, JSON.stringify(state.preferences));
 }
 
+function staticUrl(path) {
+  const base = new URL(runtime.baseUrl || './', location.href);
+  return new URL(String(path).replace(/^\/+/, ''), base).toString();
+}
+
+function hostedRequest(path, options) {
+  const method = String(options.method || 'GET').toUpperCase();
+  if (method !== 'GET') throw new Error('GitHub Pages 为只读模式，请通过文档 Issue 或工作流提交更改');
+  const url = new URL(path, 'https://hosted.local');
+  if (url.pathname === '/api/status') return staticUrl('data/status.json');
+  if (url.pathname === '/api/documents') return staticUrl('data/documents.json');
+  const audioMatch = url.pathname.match(/^\/api\/documents\/([A-Za-z0-9-]+)\/audio$/);
+  if (audioMatch) {
+    const version = Number(url.searchParams.get('version') || 0);
+    const mode = url.searchParams.get('mode') === 'summary' ? 'summary' : 'content';
+    if (!Number.isInteger(version) || version < 1) throw new Error('该版本没有预生成音频');
+    return staticUrl(`data/audio/${audioMatch[1]}/${version}/${mode}.json`);
+  }
+  const documentMatch = url.pathname.match(/^\/api\/documents\/([A-Za-z0-9-]+)$/);
+  if (documentMatch) {
+    const version = Number(url.searchParams.get('version') || 0);
+    if (version) {
+      if (!Number.isInteger(version) || version < 1) throw new Error('历史版本编号无效');
+      return staticUrl(`data/documents/${documentMatch[1]}/versions/${version}.json`);
+    }
+    return staticUrl(`data/documents/${documentMatch[1]}.json`);
+  }
+  throw new Error('当前静态模式不支持此请求');
+}
+
 async function api(path, options = {}) {
-  const response = await fetch(path, {
+  let requestPath = hosted ? hostedRequest(path, options) : path;
+  if (hosted) requestPath += `${requestPath.includes('?') ? '&' : '?'}_=${Date.now()}`;
+  const response = await fetch(requestPath, {
     ...options,
+    cache: hosted ? 'no-store' : 'default',
     headers: {
       Accept: 'application/json',
       ...(options.body ? { 'Content-Type': 'application/json' } : {}),
@@ -39,7 +80,7 @@ async function api(path, options = {}) {
 }
 
 function toast(message, type = 'info') {
-  const element = document.createElement('div');
+  const element = window.document.createElement('div');
   element.className = `toast${type === 'error' ? ' error' : ''}`;
   element.textContent = message;
   byId('toastRegion').append(element);
@@ -67,8 +108,9 @@ function setBusy(button, busy, busyText) {
 }
 
 function rssUrl(documentId = null) {
-  const base = state.status?.publicBaseUrl || location.origin;
-  const url = new URL(documentId ? `/rss/${documentId}.xml` : '/rss.xml', base);
+  const baseValue = state.status?.publicBaseUrl || location.href;
+  const base = `${String(baseValue).replace(/\/+$/, '')}/`;
+  const url = new URL(documentId ? `rss/${documentId}.xml` : 'rss.xml', base);
   if (state.status?.allRssUrl) {
     const key = new URL(state.status.allRssUrl).searchParams.get('key');
     if (key) url.searchParams.set('key', key);
@@ -80,7 +122,7 @@ async function copyText(text, label = '地址') {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
-    const textarea = document.createElement('textarea');
+    const textarea = window.document.createElement('textarea');
     textarea.value = text;
     textarea.style.position = 'fixed';
     textarea.style.opacity = '0';
@@ -92,27 +134,45 @@ async function copyText(text, label = '地址') {
   toast(`${label}已复制`);
 }
 
+function applyRuntimeMode() {
+  window.document.querySelectorAll('[data-local-only]').forEach((element) => { element.hidden = hosted; });
+  window.document.querySelectorAll('[data-hosted-only]').forEach((element) => { element.hidden = !hosted; });
+  window.document.body.classList.toggle('hosted', hosted);
+  byId('subscribeButton').textContent = hosted ? '去提交' : '添加';
+  byId('welcomeSettingsButton').textContent = hosted ? '查看托管与 RSS 设置' : '查看连接与推送设置';
+  if (hosted && runtime.repositoryUrl) byId('workflowLink').href = `${runtime.repositoryUrl}/actions/workflows/hosted.yml`;
+}
+
 async function loadStatus() {
   try {
     state.status = await api('/api/status');
     const configured = state.status.feishuConfigured;
     byId('serviceStatus').replaceChildren();
-    const dot = document.createElement('span');
+    const dot = window.document.createElement('span');
     dot.className = 'status-dot online';
-    const text = document.createElement('span');
-    text.textContent = configured ? '服务正常 · 飞书已连接' : '服务正常 · 等待配置飞书凭证';
+    const text = window.document.createElement('span');
+    text.textContent = hosted
+      ? `GitHub Pages · ${configured ? 'Actions 凭证已配置' : '等待配置 Actions Secrets'}`
+      : configured ? '服务正常 · 飞书已连接' : '服务正常 · 等待配置飞书凭证';
     byId('serviceStatus').append(dot, text);
-    byId('listStatus').textContent = `每 ${state.status.pollMinutes} 分钟自动检查 · 下次 ${formatDate(state.status.nextRunAt)}`;
-    if (document.activeElement !== byId('pollMinutes')) byId('pollMinutes').value = state.status.pollMinutes;
-    byId('nextRunText').textContent = state.status.nextRunAt ? `下次自动检查：${formatDate(state.status.nextRunAt, true)}` : '调度器将在服务启动后运行';
+    byId('listStatus').textContent = hosted
+      ? `Actions 每 ${state.status.pollMinutes} 分钟检查 · 页面生成于 ${formatDate(state.status.generatedAt)}`
+      : `每 ${state.status.pollMinutes} 分钟自动检查 · 下次 ${formatDate(state.status.nextRunAt)}`;
+    if (window.document.activeElement !== byId('pollMinutes')) byId('pollMinutes').value = state.status.pollMinutes;
+    byId('nextRunText').textContent = hosted
+      ? '定时任务由 GitHub Actions 执行，实际开始时间可能略有延迟。'
+      : state.status.nextRunAt ? `下次自动检查：${formatDate(state.status.nextRunAt, true)}` : '调度器将在服务启动后运行';
     byId('allRssUrl').value = state.status.allRssUrl;
     byId('feishuPushStatus').textContent = state.status.pushChannels.feishuBot ? '已配置，可接收更新' : '未配置 Webhook';
     byId('webhookPushStatus').textContent = state.status.pushChannels.genericWebhook ? '已配置，可接收更新' : '未配置 Webhook';
-    document.querySelectorAll('.push-test').forEach((button) => {
+    byId('aiFeatureStatus').textContent = `AI 摘要：${state.status.aiSummaryConfigured ? '已配置模型' : '未配置，使用本地提炼'}；图片理解：${state.status.visionConfigured ? '已配置模型' : '未配置，仅使用已有图注'}；正文清洗：${state.status.contentFilterEnabled ? '已开启' : '已关闭'}；${hosted ? 'Edge TTS 在线语音' : '服务端语音'}：${state.status.ttsConfigured ? '已启用' : '未启用'}。`;
+    if (state.status.workflowUrl) byId('workflowLink').href = state.status.workflowUrl;
+    populateVoices();
+    window.document.querySelectorAll('.push-test').forEach((button) => {
       button.disabled = !state.status.pushChannels[button.dataset.channel];
     });
   } catch (error) {
-    byId('serviceStatus').textContent = '服务连接失败，请检查终端';
+    byId('serviceStatus').textContent = hosted ? '静态数据读取失败，请稍后重试' : '服务连接失败，请检查终端';
   }
 }
 
@@ -125,39 +185,49 @@ function renderDocuments() {
   byId('documentCount').textContent = state.documents.length;
   byId('emptyLibrary').hidden = state.documents.length !== 0;
   if (!documents.length && state.documents.length) {
-    const empty = document.createElement('p');
+    const empty = window.document.createElement('p');
     empty.className = 'field-help';
     empty.textContent = '没有匹配的文档，请换个关键词。';
     list.append(empty);
     return;
   }
   for (const document of documents) {
-    const card = document.createElement('button');
+    const card = window.document.createElement('button');
     card.type = 'button';
     card.className = `document-card${document.id === state.currentId ? ' active' : ''}`;
     card.dataset.id = document.id;
 
-    const top = document.createElement('div');
+    const top = window.document.createElement('div');
     top.className = 'document-card-top';
-    const title = document.createElement('h3');
+    const title = window.document.createElement('h3');
     title.textContent = document.title;
-    const badge = document.createElement('span');
+    const badge = window.document.createElement('span');
     badge.className = `badge${document.last_error ? ' error' : document.is_active ? '' : ' paused'}`;
     badge.textContent = document.last_error ? '异常' : document.is_active ? (document.source_kind === 'wiki' ? '知识库' : '文档') : '已暂停';
     top.append(title, badge);
 
-    const excerpt = document.createElement('p');
+    const excerpt = window.document.createElement('p');
     excerpt.textContent = document.last_error || document.excerpt || '正文尚未读取，点击检查本篇。';
-    const meta = document.createElement('div');
+    const meta = window.document.createElement('div');
     meta.className = 'document-card-meta';
-    const versions = document.createElement('span');
+    const versions = window.document.createElement('span');
     versions.textContent = `${document.version_count || 0} 个版本`;
-    const checked = document.createElement('time');
+    const checked = window.document.createElement('time');
     checked.textContent = formatDate(document.last_checked_at || document.created_at);
     meta.append(versions, checked);
     card.append(top, excerpt, meta);
     list.append(card);
   }
+}
+
+async function loadSettings() {
+  if (hosted) {
+    if (window.document.activeElement !== byId('pollMinutes')) byId('pollMinutes').value = state.status?.pollMinutes || 15;
+    return;
+  }
+  const settings = await api('/api/settings');
+  if (window.document.activeElement !== byId('contentFilterRules')) byId('contentFilterRules').value = settings.contentFilterRules || '';
+  if (window.document.activeElement !== byId('pollMinutes')) byId('pollMinutes').value = settings.pollMinutes;
 }
 
 async function loadDocuments() {
@@ -167,7 +237,8 @@ async function loadDocuments() {
 }
 
 function showWelcome() {
-  stopSpeech();
+  state.documentRequest += 1;
+  stopAudio();
   state.currentId = null;
   state.currentData = null;
   byId('readerPanel').hidden = true;
@@ -176,7 +247,8 @@ function showWelcome() {
 }
 
 async function openDocument(id, version = null, { pushHistory = true, autoplay = false } = {}) {
-  stopSpeech();
+  stopAudio();
+  const requestId = ++state.documentRequest;
   state.currentId = id;
   byId('welcomePanel').hidden = true;
   byId('readerPanel').hidden = false;
@@ -185,15 +257,18 @@ async function openDocument(id, version = null, { pushHistory = true, autoplay =
   renderDocuments();
   try {
     const query = version ? `?version=${encodeURIComponent(version)}` : '';
-    state.currentData = await api(`/api/documents/${encodeURIComponent(id)}${query}`);
+    const data = await api(`/api/documents/${encodeURIComponent(id)}${query}`);
+    if (requestId !== state.documentRequest) return;
+    state.currentData = data;
     renderReader();
     const url = new URL(location.href);
     url.searchParams.set('doc', id);
     if (state.currentData.reading.id) url.searchParams.set('version', state.currentData.reading.id);
     else url.searchParams.delete('version');
     history[pushHistory ? 'pushState' : 'replaceState']({}, '', url);
-    if (autoplay) startSpeech();
+    if (autoplay) startAudio();
   } catch (error) {
+    if (requestId !== state.documentRequest) return;
     toast(error.message, 'error');
     showWelcome();
   }
@@ -204,14 +279,21 @@ function renderReader() {
   const selectedVersion = reading.id || versions[0]?.id || null;
   if (!reading.id && versions[0]) reading.id = versions[0].id;
   const isHistory = selectedVersion && versions[0] && Number(selectedVersion) !== Number(versions[0].id);
+  const hostedHistory = hosted && (!reading.id || isHistory);
   byId('readerState').textContent = isHistory ? '历史版本' : '当前版本';
   byId('readerRevision').textContent = `REV ${reading.revision_id || '—'}`;
   byId('readerTitle').textContent = reading.title || document.title;
   byId('readerUpdated').textContent = `收录于 ${formatDate(reading.detected_at, true)}`;
   byId('sourceLink').href = document.source_url;
   byId('activeToggle').checked = document.is_active;
-  byId('readerError').hidden = !document.last_error;
-  byId('readerError').textContent = document.last_error ? `最近检查失败：${document.last_error}` : '';
+  const readerErrors = [
+    document.last_error ? `最近检查失败：${document.last_error}` : '',
+    document.audio_error ? `语音状态：${document.audio_error}` : '',
+  ].filter(Boolean);
+  byId('readerError').hidden = readerErrors.length === 0;
+  byId('readerError').textContent = readerErrors.join('；');
+  byId('playButton').disabled = hostedHistory;
+  byId('playButton').title = hostedHistory ? 'Pages 仅为最新版本预生成语音' : '';
 
   const versionSelect = byId('versionSelect');
   versionSelect.replaceChildren();
@@ -230,24 +312,46 @@ function renderReader() {
 
   const body = byId('readerBody');
   body.replaceChildren();
-  state.segments = [];
+  state.contentSegments = [];
+  state.summarySegments = [];
+
+  const summaryLines = String(reading.summary || '').split(/\n+/).map((line) => line.trim()).filter(Boolean);
+  const summaryPanel = byId('summaryPanel');
+  summaryPanel.hidden = summaryLines.length === 0;
+  byId('summaryMode').textContent = reading.summary_mode === 'ai' ? 'AI 总结' : '本地提炼';
+  byId('playSummaryButton').disabled = summaryLines.length === 0 || hostedHistory;
+  const summaryBody = byId('summaryBody');
+  summaryBody.replaceChildren();
+  for (const [paragraphIndex, line] of summaryLines.entries()) {
+    const paragraph = window.document.createElement('p');
+    paragraph.textContent = line;
+    summaryBody.append(paragraph);
+    const spokenText = line.replace(/^[-•*]\s*/, '').trim();
+    for (const text of chunkText(spokenText)) state.summarySegments.push({ element: paragraph, text, paragraphIndex });
+  }
+
+  const notes = [];
+  if (reading.filtered_line_count) notes.push(`已过滤 ${reading.filtered_line_count} 行非正文内容`);
+  if (reading.image_count) notes.push(`图片理解 ${reading.image_understood_count || 0} / ${reading.image_count} 张`);
+  const warnings = Array.isArray(reading.processing_warnings) ? reading.processing_warnings : [];
+  notes.push(...warnings);
+  byId('processingWarnings').hidden = notes.length === 0;
+  byId('processingWarnings').textContent = notes.join('；');
+
   const lines = String(reading.content || '').split(/\n+/).map((line) => line.trim()).filter(Boolean);
   if (!lines.length) {
-    const empty = document.createElement('p');
+    const empty = window.document.createElement('p');
     empty.className = 'reader-empty-content';
     empty.textContent = '这篇文档暂时没有可显示的纯文本内容。';
     body.append(empty);
   }
-  for (const line of lines) {
-    const paragraph = document.createElement('p');
+  for (const [paragraphIndex, line] of lines.entries()) {
+    const paragraph = window.document.createElement('p');
     paragraph.textContent = line;
     body.append(paragraph);
-    for (const text of chunkText(line)) state.segments.push({ element: paragraph, text });
+    for (const text of chunkText(line)) state.contentSegments.push({ element: paragraph, text, paragraphIndex });
   }
-  byId('railProgress').textContent = `00 / ${String(state.segments.length).padStart(2, '0')}`;
-  byId('playbackTitle').textContent = reading.title || document.title;
-  byId('playbackProgress').textContent = state.segments.length ? `共 ${state.segments.length} 个朗读片段` : '暂无可朗读内容';
-  updatePlayer();
+  applyReadingMode();
 }
 
 function chunkText(text, maxLength = 220) {
@@ -270,104 +374,278 @@ function chunkText(text, maxLength = 220) {
   return chunks;
 }
 
+function applyReadingMode() {
+  const reading = state.currentData?.reading;
+  const wantsSummary = state.preferences.readingMode === 'summary' && state.summarySegments.length > 0;
+  state.segments = wantsSummary ? state.summarySegments : state.contentSegments;
+  state.audio.manifest = null;
+  byId('readingModeSelect').value = wantsSummary ? 'summary' : 'content';
+  byId('railProgress').textContent = `00 / ${String(state.segments.length).padStart(2, '0')}`;
+  byId('playbackTitle').textContent = `${reading?.title || '准备就绪'}${wantsSummary ? ' · 核心要点' : ''}`;
+  byId('playbackProgress').textContent = state.segments.length
+    ? `共 ${state.segments.length} 个音频片段${wantsSummary ? ' · 要点模式' : ''}`
+    : (state.preferences.readingMode === 'summary' ? '当前版本没有可朗读的核心要点' : '暂无可朗读内容');
+  byId('audioProgress').disabled = true;
+  byId('audioProgress').max = '0';
+  byId('audioProgress').value = '0';
+  byId('audioTime').textContent = '00:00 / 00:00';
+  renderChapters();
+  updatePlayer();
+}
+
+function formatTime(value) {
+  const seconds = Math.max(0, Math.floor(Number(value) || 0));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = seconds % 60;
+  return hours
+    ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`
+    : `${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
+}
+
 function updatePlayer() {
-  const speech = state.speech;
-  byId('playButton').classList.toggle('playing', speech.active);
-  byId('playLabel').textContent = speech.active ? (speech.paused ? '继续朗读' : '暂停朗读') : '开始朗读';
-  byId('stopButton').disabled = !speech.active;
-  byId('voiceBars').classList.toggle('active', speech.active && !speech.paused);
-  if (speech.active) {
-    byId('playbackTitle').textContent = state.currentData?.reading.title || '正在朗读';
-    byId('playbackProgress').textContent = `${speech.paused ? '已暂停 · ' : ''}${speech.index + 1} / ${state.segments.length} 个片段`;
-    byId('railProgress').textContent = `${String(speech.index + 1).padStart(2, '0')} / ${String(state.segments.length).padStart(2, '0')}`;
+  const audio = state.audio;
+  byId('playButton').classList.toggle('playing', audio.active && !audio.paused);
+  byId('playLabel').textContent = audio.preparing ? (hosted ? '正在读取音频' : '正在生成音频') : audio.active ? (audio.paused ? '继续播放' : '暂停') : '开始播放';
+  byId('stopButton').disabled = !audio.active && !audio.preparing;
+  byId('voiceBars').classList.toggle('active', audio.active && !audio.paused && !audio.preparing);
+  if (audio.preparing) {
+    byId('playbackProgress').textContent = hosted ? '正在读取 Actions 预生成的音频清单…' : '服务端正在合成并缓存音频，请稍候…';
+  } else if (audio.manifest) {
+    byId('playbackTitle').textContent = `${state.currentData?.reading.title || '正在播放'}${audio.manifest.mode === 'summary' ? ' · 核心要点' : ''}`;
+    updateAudioProgress();
   }
 }
 
 function clearSpeaking() {
-  document.querySelectorAll('.reader-body p.speaking').forEach((paragraph) => paragraph.classList.remove('speaking'));
+  window.document.querySelectorAll('.reader-body p.speaking, .summary-body p.speaking').forEach((paragraph) => paragraph.classList.remove('speaking'));
 }
 
-function stopSpeech() {
-  state.speech.token += 1;
-  state.speech.active = false;
-  state.speech.paused = false;
-  state.speech.index = 0;
-  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+function stopAudio() {
+  state.audio.token += 1;
+  state.audio.active = false;
+  state.audio.paused = false;
+  state.audio.preparing = false;
+  state.audio.index = 0;
+  audioElement.pause();
+  try { audioElement.currentTime = 0; } catch { /* Metadata may not be loaded yet. */ }
   clearSpeaking();
   updatePlayer();
   byId('railProgress').textContent = `00 / ${String(state.segments.length).padStart(2, '0')}`;
+  if (state.audio.manifest) {
+    byId('audioProgress').value = '0';
+    byId('audioTime').textContent = `00:00 / ${formatTime(state.audio.manifest.totalDuration / (state.audio.manifest.playbackRate || 1))}`;
+    byId('playbackProgress').textContent = `已停止 · 共 ${state.segments.length} 个音频片段`;
+    renderChapters();
+  }
 }
 
-function startSpeech(startIndex = 0) {
-  if (!('speechSynthesis' in window)) {
-    toast('当前浏览器不支持语音朗读，请使用最新版 Edge 或 Chrome', 'error');
-    return;
+function audioManifestKey() {
+  const reading = state.currentData?.reading;
+  return JSON.stringify({
+    version: reading?.id || state.currentData?.document.content_hash,
+    mode: state.preferences.readingMode === 'summary' && state.summarySegments.length ? 'summary' : 'content',
+    voice: hosted ? state.status?.tts?.defaultVoice || 'zh-CN-XiaoxiaoNeural' : state.preferences.voice || '0',
+    rate: Number(state.preferences.rate) || 1,
+  });
+}
+
+async function prepareAudio(token) {
+  const key = audioManifestKey();
+  if (state.audio.manifest?.key === key) return state.audio.manifest;
+  if (!state.status?.ttsConfigured) throw new Error(hosted ? '本次 Pages 构建未启用语音' : '服务端语音尚未配置，请先在 .env 中设置 MeloTTS 模型路径');
+  state.audio.preparing = true;
+  updatePlayer();
+  try {
+    const options = JSON.parse(key);
+    const version = state.currentData?.reading.id;
+    const manifest = hosted
+      ? await api(`/api/documents/${encodeURIComponent(state.currentId)}/audio?version=${encodeURIComponent(version || '')}&mode=${encodeURIComponent(options.mode)}`)
+      : await api(`/api/documents/${encodeURIComponent(state.currentId)}/audio`, {
+        method: 'POST',
+        body: JSON.stringify({
+          version: version || undefined,
+          mode: options.mode,
+          voice: options.voice,
+          rate: options.rate,
+        }),
+      });
+    if (token !== state.audio.token) return null;
+    manifest.key = key;
+    if (hosted) {
+      manifest.playbackRate = options.rate;
+      manifest.segments = manifest.segments.map((segment) => ({
+        ...segment,
+        url: staticUrl(segment.url),
+        subtitlesUrl: segment.subtitlesUrl ? staticUrl(segment.subtitlesUrl) : null,
+      }));
+    }
+    manifest.segments = manifest.segments.map((segment) => {
+      const local = state.segments[segment.index];
+      return { ...segment, element: local?.text === segment.text ? local.element : null };
+    });
+    state.audio.manifest = manifest;
+    renderChapters();
+    return manifest;
+  } finally {
+    if (token === state.audio.token) {
+      state.audio.preparing = false;
+      updatePlayer();
+    }
   }
+}
+
+async function startAudio(startIndex = 0) {
   if (!state.segments.length) {
-    toast('当前版本没有可朗读的正文');
+    toast('当前版本没有可朗读的内容');
     return;
   }
-  stopSpeech();
-  state.speech.active = true;
-  state.speech.token += 1;
-  speakSegment(startIndex, state.speech.token);
+  if (!state.status?.ttsConfigured) {
+    toast(hosted ? '本次 Pages 构建未启用语音' : '服务端语音尚未配置，请先设置 MeloTTS 模型路径', 'error');
+    return;
+  }
+  if (hosted && (!state.currentData?.reading.id
+    || Number(state.currentData.reading.id) !== Number(state.currentData.versions[0]?.id))) {
+    toast('Pages 仅为最新版本预生成语音，请切换到最新版本', 'error');
+    return;
+  }
+  stopAudio();
+  const token = state.audio.token;
+  state.audio.active = true;
+  updatePlayer();
+  try {
+    const manifest = await prepareAudio(token);
+    if (!manifest || token !== state.audio.token) return;
+    await playSegment(startIndex, token);
+  } catch (error) {
+    if (token !== state.audio.token) return;
+    stopAudio();
+    toast(`音频准备失败：${error.message}`, 'error');
+  }
 }
 
-function speakSegment(index, token) {
-  if (!state.speech.active || token !== state.speech.token) return;
-  if (index >= state.segments.length) {
+async function playSegment(index, token, offset = 0, shouldPlay = true) {
+  if (token !== state.audio.token) return;
+  const manifest = state.audio.manifest;
+  if (!manifest || index >= manifest.segments.length) {
     if (state.preferences.autoNext) {
-      playNextDocument();
+      await playNextDocument();
     } else {
-      stopSpeech();
-      byId('playbackProgress').textContent = '本篇朗读完成';
-      toast('本篇朗读完成');
+      stopAudio();
+      byId('playbackProgress').textContent = '本篇播放完成';
+      toast('本篇播放完成');
     }
     return;
   }
-  state.speech.index = index;
+  state.audio.active = true;
+  state.audio.paused = !shouldPlay;
+  state.audio.index = index;
   clearSpeaking();
-  const segment = state.segments[index];
-  segment.element.classList.add('speaking');
-  if (state.preferences.autoScroll) {
-    segment.element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const segment = manifest.segments[index];
+  audioElement.playbackRate = Number(manifest.playbackRate || 1);
+  audioElement.defaultPlaybackRate = audioElement.playbackRate;
+  if (segment.element) {
+    segment.element.classList.add('speaking');
+    if (state.preferences.autoScroll) segment.element.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
-  const utterance = new SpeechSynthesisUtterance(segment.text);
-  utterance.rate = Number(state.preferences.rate) || 1;
-  const voice = window.speechSynthesis.getVoices().find((item) => item.voiceURI === state.preferences.voice);
-  if (voice) utterance.voice = voice;
-  utterance.lang = voice?.lang || 'zh-CN';
-  utterance.onend = () => {
-    if (token === state.speech.token) speakSegment(index + 1, token);
+  if (audioElement.getAttribute('src') !== segment.url) {
+    audioElement.src = segment.url;
+    audioElement.load();
+  }
+  const setOffset = () => {
+    if (token !== state.audio.token) return;
+    const target = Math.max(0, Math.min(offset, Math.max(0, segment.duration - 0.05)));
+    if (target > 0 || audioElement.currentTime > 0) audioElement.currentTime = target;
   };
-  utterance.onerror = (event) => {
-    if (token !== state.speech.token || ['canceled', 'interrupted'].includes(event.error)) return;
-    stopSpeech();
-    toast(`朗读中断：${event.error || '浏览器语音服务不可用'}`, 'error');
-  };
+  if (audioElement.readyState >= 1) setOffset();
+  else audioElement.addEventListener('loadedmetadata', setOffset, { once: true });
+  if (shouldPlay) await audioElement.play();
+  renderChapters();
   updatePlayer();
-  window.speechSynthesis.speak(utterance);
 }
 
-function toggleSpeech() {
-  if (!state.speech.active) {
-    startSpeech();
+function handleAudioError(error) {
+  if (!state.audio.active && !state.audio.preparing) return;
+  stopAudio();
+  toast(`音频播放失败：${error.message || '无法读取音频'}`, 'error');
+}
+
+async function toggleAudio() {
+  if (state.audio.preparing) {
+    stopAudio();
+    toast('已停止等待；已完成的音频会保留在缓存中');
     return;
   }
-  if (state.speech.paused) {
-    window.speechSynthesis.resume();
-    state.speech.paused = false;
+  if (!state.audio.active) {
+    await startAudio();
+    return;
+  }
+  if (state.audio.paused) {
+    state.audio.paused = false;
+    try { await audioElement.play(); } catch (error) { handleAudioError(error); return; }
   } else {
-    window.speechSynthesis.pause();
-    state.speech.paused = true;
+    audioElement.pause();
+    state.audio.paused = true;
   }
   updatePlayer();
+}
+
+function updateAudioProgress() {
+  const manifest = state.audio.manifest;
+  if (!manifest) return;
+  const segment = manifest.segments[state.audio.index] || manifest.segments[0];
+  const playbackRate = Number(manifest.playbackRate || 1);
+  const rawCurrent = Math.min(manifest.totalDuration, segment.start + (audioElement.currentTime || 0));
+  const current = rawCurrent / playbackRate;
+  const total = manifest.totalDuration / playbackRate;
+  byId('audioProgress').disabled = false;
+  byId('audioProgress').max = String(total);
+  byId('audioProgress').value = String(current);
+  byId('audioTime').textContent = `${formatTime(current)} / ${formatTime(total)}`;
+  byId('playbackProgress').textContent = `${state.audio.paused ? '已暂停 · ' : ''}${formatTime(current)} / ${formatTime(total)} · 片段 ${state.audio.index + 1} / ${manifest.segments.length}`;
+  byId('railProgress').textContent = `${String(state.audio.index + 1).padStart(2, '0')} / ${String(manifest.segments.length).padStart(2, '0')}`;
+}
+
+function renderChapters() {
+  const panel = byId('chapterPanel');
+  const list = byId('chapterList');
+  list.replaceChildren();
+  const chapters = state.audio.manifest?.chapters || [];
+  panel.hidden = chapters.length === 0;
+  for (const [index, chapter] of chapters.entries()) {
+    const button = window.document.createElement('button');
+    button.type = 'button';
+    button.className = 'chapter-item';
+    button.dataset.segment = String(chapter.segmentIndex);
+    const next = chapters[index + 1];
+    const active = state.audio.active && state.audio.index >= chapter.segmentIndex && (!next || state.audio.index < next.segmentIndex);
+    button.classList.toggle('active', active);
+    const title = window.document.createElement('span');
+    title.textContent = chapter.title;
+    const time = window.document.createElement('small');
+    time.textContent = formatTime(chapter.start / (state.audio.manifest?.playbackRate || 1));
+    button.append(title, time);
+    list.append(button);
+  }
+}
+
+async function seekAudio() {
+  const manifest = state.audio.manifest;
+  if (!manifest) return;
+  const playbackRate = Number(manifest.playbackRate || 1);
+  const total = manifest.totalDuration / playbackRate;
+  const target = Math.max(0, Math.min(Number(byId('audioProgress').value), total));
+  const rawTarget = target * playbackRate;
+  let index = manifest.segments.findIndex((segment) => rawTarget < segment.end);
+  if (index < 0) index = manifest.segments.length - 1;
+  const shouldPlay = state.audio.active && !state.audio.paused;
+  await playSegment(index, state.audio.token, rawTarget - manifest.segments[index].start, shouldPlay);
 }
 
 async function playNextDocument() {
   const documents = state.documents.filter((document) => document.is_active && document.version_count > 0);
   if (documents.length < 2) {
-    stopSpeech();
+    stopAudio();
     byId('playbackProgress').textContent = '播放列表已完成';
     return;
   }
@@ -378,15 +656,26 @@ async function playNextDocument() {
 }
 
 function populateVoices() {
-  if (!('speechSynthesis' in window)) return;
-  const voices = window.speechSynthesis.getVoices();
   const select = byId('voiceSelect');
-  select.replaceChildren(new Option('系统默认', ''));
-  [...voices].sort((a, b) => Number(b.lang.startsWith('zh')) - Number(a.lang.startsWith('zh')) || a.name.localeCompare(b.name))
-    .forEach((voice) => select.add(new Option(`${voice.name} · ${voice.lang}`, voice.voiceURI)));
-  select.value = state.preferences.voice;
-  if (!select.value) select.value = '';
+  const voices = state.status?.tts?.voices || [{ id: '0', name: 'MeloTTS 中文女声' }];
+  select.replaceChildren();
+  for (const voice of voices) select.add(new Option(voice.name, voice.id));
+  const preferred = state.preferences.voice || state.status?.tts?.defaultVoice || '0';
+  select.value = preferred;
+  if (!select.value && voices[0]) {
+    select.value = voices[0].id;
+    state.preferences.voice = voices[0].id;
+  }
+  select.disabled = hosted;
 }
+
+audioElement.addEventListener('timeupdate', updateAudioProgress);
+audioElement.addEventListener('ended', () => {
+  if (state.audio.active && audioElement.ended) playSegment(state.audio.index + 1, state.audio.token).catch(handleAudioError);
+});
+audioElement.addEventListener('error', () => {
+  if (state.audio.active && audioElement.error) handleAudioError(new Error('音频文件读取失败'));
+});
 
 function notifyBrowser(document) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
@@ -401,10 +690,53 @@ function notifyBrowser(document) {
   };
 }
 
+let hostedPollBusy = false;
+async function pollHosted() {
+  if (hostedPollBusy) return;
+  hostedPollBusy = true;
+  const previous = new Map(state.documents.map((document) => [document.id, document]));
+  try {
+    await Promise.all([loadStatus(), loadDocuments()]);
+    if (!previous.size) return;
+    const changed = state.documents.filter((document) => {
+      const before = previous.get(document.id);
+      return before && before.content_hash && document.content_hash && before.content_hash !== document.content_hash;
+    });
+    const added = state.documents.filter((document) => !previous.has(document.id));
+    if (added.length) toast(`新收录 ${added.length} 篇文档`);
+    for (const document of changed) {
+      notifyBrowser(document);
+      toast(`检测到更新：${document.title}`);
+    }
+    const currentChanged = changed.find((document) => document.id === state.currentId);
+    if (state.preferences.autoReadUpdates && changed[0]) {
+      await openDocument(changed[0].id, null, { autoplay: true, pushHistory: false });
+    } else if (currentChanged) {
+      await openDocument(currentChanged.id, null, { pushHistory: false });
+    }
+  } catch (error) {
+    byId('listStatus').textContent = `静态轮询失败：${error.message}`;
+  } finally {
+    hostedPollBusy = false;
+  }
+}
+
 function connectEvents() {
+  if (hosted) {
+    setInterval(pollHosted, 30000);
+    return;
+  }
   const source = new EventSource('/api/events');
   source.onmessage = async (message) => {
     const event = JSON.parse(message.data);
+    if (event.type === 'audio.ready') {
+      if (state.currentId === event.documentId) byId('listStatus').textContent = `新版语音已生成 · ${formatTime(event.totalDuration)}`;
+      return;
+    }
+    if (event.type === 'audio.error') {
+      if (state.currentId === event.documentId) toast('文档已更新，但后台语音生成失败；点击播放可重试', 'error');
+      return;
+    }
     if (event.type === 'document.deleted') {
       await loadDocuments();
       if (state.currentId === event.id) showWelcome();
@@ -432,13 +764,38 @@ function connectEvents() {
   source.onopen = () => loadStatus();
 }
 
+function normalizeDocumentUrl(input) {
+  const url = new URL(String(input || '').trim());
+  const host = url.hostname.toLowerCase();
+  if (!['http:', 'https:'].includes(url.protocol)
+    || !(host === 'feishu.cn' || host.endsWith('.feishu.cn') || host === 'larksuite.com' || host.endsWith('.larksuite.com'))) {
+    throw new Error('仅支持飞书或 Lark 文档链接');
+  }
+  const match = url.pathname.match(/\/(docx|wiki)\/([^/]+)/i);
+  if (!match || !/^[A-Za-z0-9_-]{8,128}$/.test(match[2])) throw new Error('请提供有效的 /docx/ 或 /wiki/ 链接');
+  return `${url.origin}${url.pathname}`;
+}
+
 byId('subscribeForm').addEventListener('submit', async (event) => {
   event.preventDefault();
   const input = byId('documentUrl');
   const button = byId('subscribeButton');
-  setBusy(button, true, '读取中');
+  setBusy(button, true, hosted ? '打开中' : '读取中');
   try {
-    const payload = await api('/api/documents', { method: 'POST', body: JSON.stringify({ url: input.value }) });
+    const normalizedUrl = normalizeDocumentUrl(input.value);
+    if (hosted) {
+      if (!runtime.repositoryUrl) throw new Error('托管仓库地址尚未配置，请重新运行 Pages 构建');
+      const issueUrl = runtime.newIssueUrl
+        ? new URL(runtime.newIssueUrl)
+        : new URL(`${runtime.repositoryUrl}/issues/new?template=document.md&labels=feishu-document`);
+      issueUrl.searchParams.set('title', `[文档] ${new URL(normalizedUrl).hostname}`);
+      issueUrl.searchParams.set('body', `请确认该文档允许公开。\n\n文档链接：\n\n${normalizedUrl}\n`);
+      window.open(issueUrl.toString(), '_blank', 'noopener,noreferrer');
+      input.value = '';
+      toast('已打开 GitHub 提交页。受信任成员创建 Issue 后，Actions 才会开始处理。');
+      return;
+    }
+    const payload = await api('/api/documents', { method: 'POST', body: JSON.stringify({ url: normalizedUrl }) });
     input.value = '';
     await loadDocuments();
     await openDocument(payload.document.id);
@@ -517,7 +874,7 @@ byId('deleteButton').addEventListener('click', async () => {
     if (state.documents[0]) await openDocument(state.documents[0].id);
     else {
       showWelcome();
-      history.pushState({}, '', '/');
+      history.pushState({}, '', location.pathname);
     }
     toast('订阅已移除');
   } catch (error) {
@@ -525,32 +882,63 @@ byId('deleteButton').addEventListener('click', async () => {
   }
 });
 
-byId('playButton').addEventListener('click', toggleSpeech);
+byId('playButton').addEventListener('click', () => toggleAudio().catch(handleAudioError));
 byId('stopButton').addEventListener('click', () => {
-  stopSpeech();
+  stopAudio();
   byId('playbackProgress').textContent = '已停止';
 });
+byId('audioProgress').addEventListener('change', () => seekAudio().catch(handleAudioError));
+byId('chapterList').addEventListener('click', async (event) => {
+  const button = event.target.closest('.chapter-item');
+  if (!button) return;
+  const index = Number(button.dataset.segment);
+  try {
+    if (state.audio.manifest) await playSegment(index, state.audio.token);
+    else await startAudio(index);
+  } catch (error) {
+    handleAudioError(error);
+  }
+});
 byId('voiceSelect').addEventListener('change', (event) => {
+  stopAudio();
   state.preferences.voice = event.target.value;
   savePreferences();
-  if (state.speech.active) toast('新声音将在下一个朗读片段生效');
+  applyReadingMode();
 });
 byId('rateSelect').addEventListener('change', (event) => {
+  stopAudio();
   state.preferences.rate = Number(event.target.value);
   savePreferences();
-  if (state.speech.active) toast('新语速将在下一个朗读片段生效');
+  applyReadingMode();
+});
+byId('readingModeSelect').addEventListener('change', (event) => {
+  stopAudio();
+  state.preferences.readingMode = event.target.value;
+  savePreferences();
+  applyReadingMode();
+});
+byId('playSummaryButton').addEventListener('click', () => {
+  if (!state.summarySegments.length) {
+    toast('当前版本没有可朗读的核心要点');
+    return;
+  }
+  stopAudio();
+  state.preferences.readingMode = 'summary';
+  savePreferences();
+  applyReadingMode();
+  startAudio();
 });
 for (const [id, key] of [['autoScrollToggle', 'autoScroll'], ['autoNextToggle', 'autoNext'], ['autoReadUpdatesToggle', 'autoReadUpdates']]) {
   byId(id).checked = state.preferences[key];
   byId(id).addEventListener('change', (event) => {
     state.preferences[key] = event.target.checked;
     savePreferences();
-    if (key === 'autoReadUpdates' && event.target.checked) toast('已开启更新自动朗读；浏览器可能要求先进行一次手动播放');
+    if (key === 'autoReadUpdates' && event.target.checked) toast('已开启更新自动播放；浏览器可能要求先进行一次手动播放');
   });
 }
 
-function openSettings() {
-  loadStatus();
+async function openSettings() {
+  await Promise.all([loadStatus(), loadSettings()]);
   if ('Notification' in window) {
     byId('notificationButton').textContent = Notification.permission === 'granted' ? '浏览器通知已开启' : '允许浏览器通知';
     byId('notificationButton').disabled = Notification.permission === 'denied';
@@ -563,15 +951,26 @@ function openSettings() {
 }
 byId('settingsButton').addEventListener('click', openSettings);
 byId('welcomeSettingsButton').addEventListener('click', openSettings);
-byId('saveSettingsButton').addEventListener('click', async () => {
+async function saveSettings(button) {
+  setBusy(button, true, '保存中');
   try {
-    await api('/api/settings', { method: 'PUT', body: JSON.stringify({ pollMinutes: Number(byId('pollMinutes').value) }) });
+    await api('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({
+        pollMinutes: Number(byId('pollMinutes').value),
+        contentFilterRules: byId('contentFilterRules').value,
+      }),
+    });
     await loadStatus();
-    toast('自动检查间隔已保存');
+    toast('设置已保存；清洗规则将在下次检查时生效');
   } catch (error) {
     toast(error.message, 'error');
+  } finally {
+    setBusy(button, false);
   }
-});
+}
+byId('saveSettingsButton').addEventListener('click', () => saveSettings(byId('saveSettingsButton')));
+byId('saveFilterSettingsButton').addEventListener('click', () => saveSettings(byId('saveFilterSettingsButton')));
 byId('notificationButton').addEventListener('click', async () => {
   if (!('Notification' in window)) return;
   const permission = await Notification.requestPermission();
@@ -579,7 +978,7 @@ byId('notificationButton').addEventListener('click', async () => {
   byId('notificationButton').disabled = permission !== 'granted';
   if (permission === 'granted') toast('更新时会显示浏览器通知');
 });
-for (const button of document.querySelectorAll('.push-test')) {
+for (const button of window.document.querySelectorAll('.push-test')) {
   button.addEventListener('click', async () => {
     setBusy(button, true, '发送中');
     try {
@@ -602,18 +1001,19 @@ window.addEventListener('popstate', () => {
   else showWelcome();
 });
 window.addEventListener('beforeunload', () => {
-  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  audioElement.pause();
 });
 
 async function init() {
+  applyRuntimeMode();
   byId('rateSelect').value = String(state.preferences.rate);
+  byId('readingModeSelect').value = state.preferences.readingMode;
   populateVoices();
-  if ('speechSynthesis' in window) window.speechSynthesis.onvoiceschanged = populateVoices;
   await Promise.all([loadStatus(), loadDocuments()]);
   const params = new URLSearchParams(location.search);
   if (params.get('doc')) await openDocument(params.get('doc'), params.get('version'), { pushHistory: false });
   connectEvents();
-  setInterval(loadStatus, 30000);
+  if (!hosted) setInterval(loadStatus, 30000);
 }
 
 init().catch((error) => toast(error.message, 'error'));

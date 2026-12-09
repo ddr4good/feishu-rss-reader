@@ -3,12 +3,13 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
 
 export class FeishuError extends Error {
-  constructor(message, { code = null, status = null, logId = null } = {}) {
+  constructor(message, { code = null, status = null, logId = null, retryable = false } = {}) {
     super(message);
     this.name = 'FeishuError';
     this.code = code;
     this.status = status;
     this.logId = logId;
+    this.retryable = retryable;
   }
 }
 
@@ -45,6 +46,44 @@ function responseError(payload, response) {
     status: response.status,
     logId: response.headers.get('x-tt-logid'),
   });
+}
+
+function isRetryableError(error) {
+  return Boolean(error?.retryable || error?.code === 99991400
+    || error?.status === 401 || error?.status === 429 || error?.status >= 500);
+}
+
+async function limitedImageBuffer(response, maxBytes) {
+  const declaredBytes = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
+    if (response.body) await response.body.cancel().catch(() => {});
+    throw new FeishuError('单张图片超过 5 MB，已跳过');
+  }
+  if (!response.body) {
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.length > maxBytes) throw new FeishuError('单张图片超过 5 MB，已跳过');
+    return buffer;
+  }
+
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = Buffer.from(value);
+      size += chunk.length;
+      if (size > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new FeishuError('单张图片超过 5 MB，已跳过');
+      }
+      chunks.push(chunk);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, size);
 }
 
 export class FeishuClient {
@@ -90,7 +129,7 @@ export class FeishuClient {
       });
       payload = await response.json();
     } catch (error) {
-      throw new FeishuError(`无法获取飞书访问凭证：${error.message}`);
+      throw new FeishuError(`无法获取飞书访问凭证：${error.message}`, { retryable: true });
     }
     const token = payload?.access_token || payload?.tenant_access_token;
     const expires = payload?.expires_in ?? payload?.expire;
@@ -131,7 +170,7 @@ export class FeishuClient {
         }
         throw error;
       } catch (error) {
-        if (error instanceof FeishuError && !(error.code === 99991400 || error.status === 429 || error.status >= 500)) {
+        if (error instanceof FeishuError && !isRetryableError(error)) {
           throw error;
         }
         lastError = error instanceof FeishuError ? error : new FeishuError(`飞书请求失败：${error.message}`);
@@ -149,7 +188,70 @@ export class FeishuClient {
     return data.node;
   }
 
-  async fetchDocument(source) {
+  async listDocumentImages(documentId) {
+    const images = [];
+    let pageToken = '';
+    const seenPageTokens = new Set();
+    for (let page = 0; page < 100; page += 1) {
+      const data = await this.apiRequest(`/open-apis/docx/v1/documents/${encodeURIComponent(documentId)}/blocks`, {
+        query: { page_size: 500, document_revision_id: -1, page_token: pageToken || undefined },
+      });
+      for (const block of data?.items || []) {
+        if (block.block_type !== 27 || !block.image?.token) continue;
+        images.push({
+          token: block.image.token,
+          caption: String(block.image.caption?.content || '').trim(),
+          width: Number(block.image.width || 0),
+          height: Number(block.image.height || 0),
+        });
+      }
+      if (!data?.has_more) break;
+      const nextPageToken = String(data?.page_token || '');
+      if (!nextPageToken || seenPageTokens.has(nextPageToken)) {
+        throw new FeishuError('文档图片分页游标无效或重复');
+      }
+      seenPageTokens.add(nextPageToken);
+      pageToken = nextPageToken;
+    }
+    return images;
+  }
+
+  async downloadMedia(token, documentId) {
+    let lastError;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const accessToken = await this.getAccessToken(attempt > 0 && lastError?.status === 401);
+        const url = new URL(`${this.apiBase}/open-apis/drive/v1/media/${encodeURIComponent(token)}/download`);
+        url.searchParams.set('extra', JSON.stringify({ drive_route_token: documentId }));
+        const response = await this.fetch(url, {
+          headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/octet-stream' },
+          signal: AbortSignal.timeout(this.timeoutMs),
+        });
+        if (response.ok) {
+          const buffer = await limitedImageBuffer(response, 5 * 1024 * 1024);
+          if (!buffer.length) throw new FeishuError('图片素材为空');
+          const mimeType = String(response.headers.get('content-type') || '').split(';')[0].toLowerCase();
+          if (!/^image\/[a-z0-9.+-]+$/.test(mimeType)) throw new FeishuError('下载的素材不是受支持的图片');
+          return { dataBase64: buffer.toString('base64'), mimeType };
+        }
+        const payload = await response.json().catch(() => ({}));
+        const error = responseError(payload, response);
+        if (error.status === 401) {
+          this.cachedToken = null;
+          this.tokenExpiresAt = 0;
+        }
+        if (error.status !== 401 && error.status !== 429 && error.status < 500) throw error;
+        lastError = error;
+      } catch (error) {
+        if (error instanceof FeishuError && !isRetryableError(error)) throw error;
+        lastError = error instanceof FeishuError ? error : new FeishuError(`图片下载失败：${error.message}`);
+      }
+      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 300 * 2 ** attempt));
+    }
+    throw lastError || new FeishuError('图片下载失败');
+  }
+
+  async fetchDocument(source, { includeImages = false, maxImages = 6 } = {}) {
     let documentId = source.sourceToken;
     let wikiNode = null;
     if (source.sourceKind === 'wiki') {
@@ -163,13 +265,25 @@ export class FeishuClient {
       this.apiRequest(`/open-apis/docx/v1/documents/${encodeURIComponent(documentId)}`),
       this.apiRequest(`/open-apis/docx/v1/documents/${encodeURIComponent(documentId)}/raw_content`, { query: { lang: 0 } }),
     ]);
-    return {
+    const result = {
       documentId,
       title: meta?.document?.title || wikiNode?.title || '未命名文档',
       revisionId: Number(meta?.document?.revision_id || 0),
       content: String(raw?.content || '').replace(/\r\n/g, '\n').trim(),
       sourceEditedAt: wikiNode?.obj_edit_time ? new Date(Number(wikiNode.obj_edit_time) * 1000).toISOString() : null,
     };
+    if (includeImages) {
+      result.images = [];
+      const images = await this.listDocumentImages(documentId);
+      for (const image of images.slice(0, maxImages)) {
+        try {
+          result.images.push({ ...image, ...await this.downloadMedia(image.token, documentId) });
+        } catch {
+          result.images.push({ ...image, error: true });
+        }
+      }
+    }
+    return result;
   }
 }
 

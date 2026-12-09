@@ -1,15 +1,22 @@
 import { EventEmitter } from 'node:events';
 import { parseDocumentUrl } from './feishu.js';
 import { snapshotHash } from './db.js';
+import { DocumentProcessor } from './processor.js';
+
+function hasRetryableWarnings(document) {
+  return Array.isArray(document?.processing_warnings)
+    && document.processing_warnings.some((warning) => /失败|缺少可用数据/.test(String(warning)));
+}
 
 export class SyncService extends EventEmitter {
-  constructor({ store, client, notifier, baseUrl, notifyOnFirstSync = false }) {
+  constructor({ store, client, notifier, baseUrl, notifyOnFirstSync = false, processor = new DocumentProcessor() }) {
     super();
     this.store = store;
     this.client = client;
     this.notifier = notifier;
     this.baseUrl = baseUrl;
     this.notifyOnFirstSync = notifyOnFirstSync;
+    this.processor = processor;
     this.activeDocuments = new Set();
     this.syncingAll = false;
   }
@@ -36,14 +43,21 @@ export class SyncService extends EventEmitter {
     if (this.activeDocuments.has(id)) return { status: 'busy', document };
     this.activeDocuments.add(id);
     try {
-      const snapshot = await this.client.fetchDocument(document);
-      const hash = snapshotHash(snapshot.title, snapshot.content);
+      const customRules = this.store.getSetting('contentFilterRules', this.processor.defaultCustomRules);
+      const snapshot = await this.client.fetchDocument(document, { includeImages: this.processor.includeImages, maxImages: this.processor.maxImages });
+      const sourceHash = this.processor.sourceHash(snapshot, customRules);
       const isInitial = !document.content_hash;
-      if (!isInitial && document.content_hash === hash) {
-        const unchanged = this.store.saveUnchanged(id, snapshot);
+      if (!isInitial && document.source_hash === sourceHash && document.summary_mode && !hasRetryableWarnings(document)) {
+        const unchanged = this.store.saveUnchanged(id, { ...snapshot, sourceHash });
         return { status: 'unchanged', document: unchanged };
       }
-      const saved = this.store.saveSnapshot(id, snapshot);
+      const processed = await this.processor.process(snapshot, { customRules });
+      const hash = snapshotHash(processed.title, processed.content);
+      if (!isInitial && document.content_hash === hash) {
+        const unchanged = this.store.saveUnchanged(id, processed);
+        return { status: 'unchanged', document: unchanged };
+      }
+      const saved = this.store.saveSnapshot(id, processed);
       const type = isInitial ? 'document.added' : 'document.updated';
       let notifications = [];
       if (!isInitial || this.notifyOnFirstSync) {

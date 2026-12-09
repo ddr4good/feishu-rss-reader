@@ -97,6 +97,58 @@ test('兼容旧版鉴权地址，但不把凭证写入错误信息', async () =>
   });
 });
 
+test('访问凭证的临时网络异常会重试，成功后继续读取文档接口', async () => {
+  let authAttempts = 0;
+  let apiCalls = 0;
+  const client = new FeishuClient({
+    appId: 'cli_test', appSecret: 'secret', apiBase: 'https://open.feishu.cn',
+    authUrl: 'https://accounts.feishu.cn/oauth/v3/token', timeoutMs: 1000,
+  }, async (url) => {
+    if (String(url).includes('/oauth/')) {
+      authAttempts += 1;
+      if (authAttempts === 1) throw new TypeError('模拟网络中断');
+      return jsonResponse({ code: 0, access_token: 'retry-token', expires_in: 7200 });
+    }
+    apiCalls += 1;
+    return jsonResponse({ code: 0, data: { ok: true } });
+  });
+  assert.deepEqual(await client.apiRequest('/open-apis/test'), { ok: true });
+  assert.equal(authAttempts, 2);
+  assert.equal(apiCalls, 1);
+});
+
+test('图片分页游标重复时明确失败，避免无限循环', async () => {
+  const client = new FeishuClient({ appId: 'id', appSecret: 'secret', apiBase: 'https://open.feishu.cn', authUrl: 'https://accounts.feishu.cn/oauth/v3/token' });
+  let calls = 0;
+  client.apiRequest = async () => {
+    calls += 1;
+    return { items: [], has_more: true, page_token: 'repeated-cursor' };
+  };
+  await assert.rejects(client.listDocumentImages(docToken), /分页游标无效或重复/);
+  assert.equal(calls, 2);
+});
+
+test('图片下载边读取边限制大小，超大流会及时取消', async () => {
+  const client = new FeishuClient({ appId: 'id', appSecret: 'secret', apiBase: 'https://open.feishu.cn', authUrl: 'https://accounts.feishu.cn/oauth/v3/token' }, async () => {
+    let reads = 0;
+    const chunk = new Uint8Array(64 * 1024);
+    const body = new ReadableStream({
+      pull(controller) {
+        reads += 1;
+        if (reads <= 100) controller.enqueue(chunk);
+        else controller.close();
+      },
+    });
+    Object.assign(responseStats, { get reads() { return reads; } });
+    return new Response(body, { status: 200, headers: { 'Content-Type': 'image/png' } });
+  });
+  const responseStats = {};
+  client.cachedToken = 'token';
+  client.tokenExpiresAt = Date.now() + 60000;
+  await assert.rejects(client.downloadMedia('image-token', docToken), /超过 5 MB/);
+  assert.ok(responseStats.reads < 90);
+});
+
 test('RSS 密钥比较处理空值和不同长度', () => {
   assert.equal(safeSecretEqual('abc', 'abc'), true);
   assert.equal(safeSecretEqual('abc', 'abd'), false);

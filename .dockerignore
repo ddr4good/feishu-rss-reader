@@ -1,0 +1,17 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+.secrets
+.temp
+node_modules
+data
+models
+*.log
+*.local
+.DS_Store
+Thumbs.db
+Dockerfile
+compose.yaml
+.dockerignore

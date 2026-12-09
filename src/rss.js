@@ -21,12 +21,13 @@ export function buildRss({ items, baseUrl, feedUrl, title = '飞书文档听读'
   const latest = items[0]?.detected_at || new Date().toISOString();
   const entries = items.map((item) => {
     const link = readerUrl(baseUrl, item);
-    const excerpt = item.content.replace(/\s+/g, ' ').trim().slice(0, 280);
-    const html = `<h1>${escapeXml(item.title)}</h1>\n${textToHtml(item.content)}\n<p><a href="${escapeXml(item.source_url)}">在飞书中查看原文</a></p>`;
+    const excerpt = String(item.summary || item.content).replace(/\s+/g, ' ').trim().slice(0, 280);
+    const summaryHtml = item.summary ? `<h2>核心要点</h2>\n${textToHtml(item.summary)}\n<h2>正文</h2>` : '';
+    const html = `<h1>${escapeXml(item.title)}</h1>\n${summaryHtml}\n${textToHtml(item.content)}\n<p><a href="${escapeXml(item.source_url)}">在飞书中查看原文</a></p>`;
     return `    <item>
       <title>${escapeXml(item.title)}</title>
       <link>${escapeXml(link)}</link>
-      <guid isPermaLink="false">urn:feishu-rss:${escapeXml(item.document_id)}:${escapeXml(item.content_hash)}</guid>
+      <guid isPermaLink="false">urn:feishu-rss:${escapeXml(item.document_id)}:version-${escapeXml(item.version_id)}</guid>
       <pubDate>${new Date(item.detected_at).toUTCString()}</pubDate>
       <description>${escapeXml(excerpt)}</description>
       <content:encoded>${cdata(html)}</content:encoded>

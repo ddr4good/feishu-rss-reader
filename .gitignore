@@ -4,8 +4,12 @@ node_modules/
 !.env.example
 .secrets/
 .temp/
+.cache/
+_site/
 data/*.db
 data/*.db-*
+data/audio/
+models/
 *.log
 *.local
 .DS_Store
