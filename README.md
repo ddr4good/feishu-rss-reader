@@ -409,5 +409,3 @@ npm run check
 ## License
 
 [MIT](LICENSE)
-
-> AI生成
