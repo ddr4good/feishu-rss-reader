@@ -787,10 +787,23 @@ byId('subscribeForm').addEventListener('submit', async (event) => {
   event.preventDefault();
   const input = byId('documentUrl');
   const button = byId('subscribeButton');
-  setBusy(button, true, hosted ? '打开中' : '读取中');
+  setBusy(button, true, hosted ? '提交中' : '读取中');
   try {
     const normalizedUrl = normalizeDocumentUrl(input.value);
     if (hosted) {
+      if (runtime.submitProxyUrl) {
+        const response = await fetch(runtime.submitProxyUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: normalizedUrl }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || '提交失败');
+        input.value = '';
+        toast(`已提交（Issue #${result.number}），等待 Actions 处理…`);
+        setTimeout(() => window.location.reload(), 3000);
+        return;
+      }
       if (!runtime.repositoryUrl) throw new Error('托管仓库地址尚未配置，请重新运行 Pages 构建');
       const issueUrl = runtime.newIssueUrl
         ? new URL(runtime.newIssueUrl)

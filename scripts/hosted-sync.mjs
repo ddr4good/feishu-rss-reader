@@ -2,14 +2,14 @@ import { appendFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { SummaryService, VisionService } from '../src/ai.js';
-import { EdgeTtsService } from '../src/edge-tts.js';
-import { FeishuCookieClient } from '../src/feishu-cookie.js';
+import { SummaryService, VisionService } from '../shared/ai.js';
+import { EdgeTtsService } from '../hosted/edge-tts.js';
+import { FeishuCookieClient } from '../hosted/feishu-cookie.js';
 import { FeishuClient } from '../src/feishu.js';
-import { buildHostedSite } from '../src/hosted-site.js';
-import { parseSubmittedUrl } from '../src/hosted-state.js';
-import { readHostedState, syncHostedDocuments, writeHostedState } from '../src/hosted-sync.js';
-import { DocumentProcessor } from '../src/processor.js';
+import { buildHostedSite } from '../hosted/hosted-site.js';
+import { parseSubmittedUrl } from '../hosted/hosted-state.js';
+import { readHostedState, syncHostedDocuments, writeHostedState } from '../hosted/hosted-sync.js';
+import { DocumentProcessor } from '../shared/processor.js';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -127,6 +127,7 @@ export async function main() {
     visionConfigured: vision.enabled,
     contentFilterEnabled: processor.filterEnabled,
     tts,
+    submitProxyUrl: process.env.SUBMIT_PROXY_URL || '',
   });
   await writeSummary(result, site);
   console.log(`[托管] 已生成 ${site.documents} 篇文档、${site.audioManifests} 份音频清单：${outputDir}`);

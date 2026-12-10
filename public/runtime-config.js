@@ -3,4 +3,5 @@ window.FEISHU_RSS_RUNTIME = {
   baseUrl: './',
   repositoryUrl: '',
   newIssueUrl: '',
+  submitProxyUrl: '',
 };
