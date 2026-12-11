@@ -98,6 +98,7 @@ jobs:
           PUBLIC_BASE_URL: ${{ steps.pages.outputs.base_url }}
           REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
           SUBMIT_PROXY_URL: ${{ vars.SUBMIT_PROXY_URL }}
+          SUBMIT_TOKEN: ${{ secrets.SUBMIT_TOKEN }}
           FEISHU_APP_ID: ${{ secrets.FEISHU_APP_ID }}
           FEISHU_APP_SECRET: ${{ secrets.FEISHU_APP_SECRET }}
           FEISHU_COOKIES_JSON: ${{ secrets.FEISHU_COOKIES_JSON }}

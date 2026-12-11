@@ -111,6 +111,7 @@ export async function buildHostedSite(state, options) {
     repositoryUrl,
     newIssueUrl,
     submitProxyUrl: options.submitProxyUrl || '',
+    submitToken: options.submitToken || '',
   }, null, 2)};\n`);
 
   const documents = [...state.documents].sort((left, right) => new Date(right.updatedAt) - new Date(left.updatedAt));

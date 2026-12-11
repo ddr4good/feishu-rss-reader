@@ -128,6 +128,7 @@ export async function main() {
     contentFilterEnabled: processor.filterEnabled,
     tts,
     submitProxyUrl: process.env.SUBMIT_PROXY_URL || '',
+    submitToken: process.env.SUBMIT_TOKEN || '',
   });
   await writeSummary(result, site);
   console.log(`[托管] 已生成 ${site.documents} 篇文档、${site.audioManifests} 份音频清单：${outputDir}`);

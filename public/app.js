@@ -791,6 +791,25 @@ byId('subscribeForm').addEventListener('submit', async (event) => {
   try {
     const normalizedUrl = normalizeDocumentUrl(input.value);
     if (hosted) {
+      if (runtime.submitToken) {
+        const proxyUrl = 'https://corsproxy.io/?';
+        const apiUrl = `https://api.github.com/repos/ddr4good/feishu-rss-reader/issues`;
+        const response = await fetch(proxyUrl + encodeURIComponent(apiUrl), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${runtime.submitToken}` },
+          body: JSON.stringify({
+            title: `飞书听读：${normalizedUrl.split('/').pop()?.slice(0, 20) || '新文档'}`,
+            body: `请处理以下飞书文档：\n\n${normalizedUrl}\n\n标签：feishu-document`,
+            labels: ['feishu-document'],
+          }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || '提交失败');
+        input.value = '';
+        toast(`已提交（Issue #${result.number}），等待 Actions 处理…`);
+        setTimeout(() => window.location.reload(), 3000);
+        return;
+      }
       if (runtime.submitProxyUrl) {
         const response = await fetch(runtime.submitProxyUrl, {
           method: 'POST',
