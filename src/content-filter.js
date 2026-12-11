@@ -1,3 +1,7 @@
+// INVARIANT: cleanDocumentContent is idempotent (filtering filtered content yields same result)
+// INVARIANT: filtering never modifies original input string
+// INVARIANT: removedCount equals number of non-empty lines removed
+// INVARIANT: normalizeContent preserves line count minus removed lines
 const ZERO_WIDTH_CHARACTERS = /[\u034f\u180e\u200b-\u200d\u2060\ufeff]/g;
 
 const UI_NOISE_PATTERNS = [

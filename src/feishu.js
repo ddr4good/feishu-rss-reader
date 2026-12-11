@@ -1,3 +1,8 @@
+// INVARIANT: parseDocumentUrl only accepts feishu.cn/larksuite.com hosts
+// INVARIANT: parseDocumentUrl only accepts /docx/ /wiki/ /sheets/ /base/ paths
+// INVARIANT: token must match [A-Za-z0-9_-]{8,128}
+// INVARIANT: safeSecretEqual uses timing-safe comparison to prevent timing attacks
+// INVARIANT: apiRequest retries on 401 (token refresh), 429, and 5xx
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
-import { parseFeishuCookies } from '../src/feishu-cookie.js';
+import { parseFeishuCookies } from '../hosted/feishu-cookie.js';
 
 function run(command, args, input = '') {
   return new Promise((resolvePromise, rejectPromise) => {
