@@ -27,10 +27,17 @@
 
   <main class="app-grid">
     <aside class="library" aria-label="文档订阅库">
-      <section class="subscribe-panel" data-hosted-only hidden>
-        <p class="eyebrow">READ ONLY</p>
-        <h2>订阅列表</h2>
-        <p class="field-help">此页面为只读模式。提交新文档请在 GitHub 仓库创建 Issue，标签选择 <code>feishu-document</code>。</p>
+      <section class="subscribe-panel" data-hosted-only>
+        <p class="eyebrow">NEW SUBSCRIPTION</p>
+        <h2>把文档放进听读列表</h2>
+        <form id="subscribeForm">
+          <label class="field-label" for="documentUrl">飞书文档或知识库链接</label>
+          <div class="subscribe-row">
+            <input id="documentUrl" name="url" type="url" required placeholder="https://…feishu.cn/docx/…" autocomplete="off">
+            <button class="button button-primary" id="subscribeButton" type="submit">提交</button>
+          </div>
+          <p class="field-help">粘贴飞书或 Lark 文档链接，提交后由 Actions 自动处理。</p>
+        </form>
       </section>
       <section class="subscribe-panel" data-local-only>
         <p class="eyebrow">NEW SUBSCRIPTION</p>
@@ -99,7 +106,7 @@
             <label>历史版本<select id="versionSelect" aria-label="选择历史版本"></select></label>
             <label class="check-label" data-local-only><input id="activeToggle" type="checkbox">自动检查</label>
             <button class="button button-quiet" id="refreshButton" type="button" data-local-only>检查本篇</button>
-            <button class="button button-danger" id="deleteButton" type="button" data-local-only>移除订阅</button>
+            <button class="button button-danger" id="deleteButton" type="button">移除订阅</button>
           </div>
           <p class="inline-error" id="readerError" hidden></p>
         </header>
