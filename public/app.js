@@ -787,51 +787,17 @@ byId('subscribeForm').addEventListener('submit', async (event) => {
   event.preventDefault();
   const input = byId('documentUrl');
   const button = byId('subscribeButton');
-  setBusy(button, true, hosted ? '提交中' : '读取中');
+  setBusy(button, true, hosted ? '打开中' : '读取中');
   try {
     const normalizedUrl = normalizeDocumentUrl(input.value);
     if (hosted) {
-      if (runtime.submitToken) {
-        const proxyUrl = 'https://corsproxy.io/?';
-        const apiUrl = `https://api.github.com/repos/ddr4good/feishu-rss-reader/issues`;
-        const response = await fetch(proxyUrl + encodeURIComponent(apiUrl), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${runtime.submitToken}` },
-          body: JSON.stringify({
-            title: `飞书听读：${normalizedUrl.split('/').pop()?.slice(0, 20) || '新文档'}`,
-            body: `请处理以下飞书文档：\n\n${normalizedUrl}\n\n标签：feishu-document`,
-            labels: ['feishu-document'],
-          }),
-        });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.message || '提交失败');
-        input.value = '';
-        toast(`已提交（Issue #${result.number}），等待 Actions 处理…`);
-        setTimeout(() => window.location.reload(), 3000);
-        return;
-      }
-      if (runtime.submitProxyUrl) {
-        const response = await fetch(runtime.submitProxyUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: normalizedUrl }),
-        });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || '提交失败');
-        input.value = '';
-        toast(`已提交（Issue #${result.number}），等待 Actions 处理…`);
-        setTimeout(() => window.location.reload(), 3000);
-        return;
-      }
       if (!runtime.repositoryUrl) throw new Error('托管仓库地址尚未配置，请重新运行 Pages 构建');
-      const issueUrl = runtime.newIssueUrl
-        ? new URL(runtime.newIssueUrl)
-        : new URL(`${runtime.repositoryUrl}/issues/new?template=document.md&labels=feishu-document`);
-      issueUrl.searchParams.set('title', `[文档] ${new URL(normalizedUrl).hostname}`);
-      issueUrl.searchParams.set('body', `请确认该文档允许公开。\n\n文档链接：\n\n${normalizedUrl}\n`);
+      const issueUrl = new URL(`${runtime.repositoryUrl}/issues/new?labels=feishu-document`);
+      issueUrl.searchParams.set('title', `飞书听读：${normalizedUrl.split('/').pop()?.slice(0, 20) || '新文档'}`);
+      issueUrl.searchParams.set('body', `请处理以下飞书文档：\n\n${normalizedUrl}\n\n标签：feishu-document`);
       window.open(issueUrl.toString(), '_blank', 'noopener,noreferrer');
       input.value = '';
-      toast('已打开 GitHub 提交页。受信任成员创建 Issue 后，Actions 才会开始处理。');
+      toast('已打开提交页，点击 Submit 按钮即可完成提交');
       return;
     }
     const payload = await api('/api/documents', { method: 'POST', body: JSON.stringify({ url: normalizedUrl }) });
