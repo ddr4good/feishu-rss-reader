@@ -793,6 +793,19 @@ if (subscribeForm) subscribeForm.addEventListener('submit', async (event) => {
   try {
     const normalizedUrl = normalizeDocumentUrl(input.value);
     if (hosted) {
+      if (runtime.submitProxyUrl) {
+        const response = await fetch(runtime.submitProxyUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: normalizedUrl }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || '提交失败');
+        input.value = '';
+        toast(`已提交（Issue #${result.number}），等待 Actions 处理…`);
+        setTimeout(() => window.location.reload(), 3000);
+        return;
+      }
       if (!runtime.repositoryUrl) throw new Error('托管仓库地址尚未配置，请重新运行 Pages 构建');
       const issueUrl = new URL(`${runtime.repositoryUrl}/issues/new?labels=feishu-document`);
       issueUrl.searchParams.set('title', `飞书听读：${normalizedUrl.split('/').pop()?.slice(0, 20) || '新文档'}`);
