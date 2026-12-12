@@ -138,7 +138,8 @@ function applyRuntimeMode() {
   window.document.querySelectorAll('[data-local-only]').forEach((element) => { element.hidden = hosted; });
   window.document.querySelectorAll('[data-hosted-only]').forEach((element) => { element.hidden = !hosted; });
   window.document.body.classList.toggle('hosted', hosted);
-  byId('subscribeButton').textContent = hosted ? '去提交' : '添加';
+  const subscribeBtn = byId('subscribeButton');
+  if (subscribeBtn) subscribeBtn.textContent = hosted ? '去提交' : '添加';
   byId('welcomeSettingsButton').textContent = hosted ? '查看托管与 RSS 设置' : '查看连接与推送设置';
   if (hosted && runtime.repositoryUrl) byId('workflowLink').href = `${runtime.repositoryUrl}/actions/workflows/hosted.yml`;
 }
@@ -783,7 +784,8 @@ function normalizeDocumentUrl(input) {
   return `${url.origin}${url.pathname}`;
 }
 
-byId('subscribeForm').addEventListener('submit', async (event) => {
+const subscribeForm = byId('subscribeForm');
+if (subscribeForm) subscribeForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const input = byId('documentUrl');
   const button = byId('subscribeButton');
