@@ -887,9 +887,19 @@ byId('activeToggle').addEventListener('change', async (event) => {
 
 byId('deleteButton').addEventListener('click', async () => {
   const title = state.currentData?.document.title || '这篇文档';
-  if (!window.confirm(`确定移除“${title}”吗？本地正文和历史版本也会删除，飞书原文不受影响。`)) return;
+  if (!window.confirm(`确定移除“${title}”吗？相关数据也会删除，飞书原文不受影响。`)) return;
   try {
-    await api(`/api/documents/${state.currentId}`, { method: 'DELETE' });
+    if (hosted && runtime.submitProxyUrl) {
+      const response = await fetch(runtime.submitProxyUrl, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: state.currentId }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || '删除失败');
+    } else {
+      await api(`/api/documents/${state.currentId}`, { method: 'DELETE' });
+    }
     await loadDocuments();
     if (state.documents[0]) await openDocument(state.documents[0].id);
     else {
